@@ -1,0 +1,70 @@
+# Standalone SNMPv3 (authPriv) agent stack.
+#
+# Run it (from this directory, so the shared .env is picked up):
+#   docker compose -f docker-compose.snmpd.yml up -d --build
+#
+# It joins the Observium stack's existing network so Observium can poll it by
+# the hostname "snmp-agent". Bring the main Observium stack up FIRST — the
+# external network below must already exist.
+#
+# Manage it independently of the main stack, e.g.:
+#   docker compose -f docker-compose.snmpd.yml ps
+#   docker compose -f docker-compose.snmpd.yml restart
+#   docker compose -f docker-compose.snmpd.yml down
+name: observium-snmpd
+
+services:
+  snmp-agent:
+    build:
+      # Context is the repo root so the Dockerfile's COPY docker/snmpd/* works.
+      context: .
+      dockerfile: docker/snmpd/Dockerfile
+    image: observium-snmpd:local
+    restart: unless-stopped
+    environment:
+      SNMP_V3_USER: ${SNMP_V3_USER:-observium}
+      SNMP_V3_AUTH_PROTO: ${SNMP_V3_AUTH_PROTO:-SHA-256}
+      SNMP_V3_AUTH_PASS: ${SNMP_V3_AUTH_PASS:?set SNMP_V3_AUTH_PASS in .env}
+      SNMP_V3_PRIV_PROTO: ${SNMP_V3_PRIV_PROTO:-AES}
+      SNMP_V3_PRIV_PASS: ${SNMP_V3_PRIV_PASS:?set SNMP_V3_PRIV_PASS in .env}
+      SNMP_LOCATION: ${SNMP_LOCATION:-Docker}
+      SNMP_CONTACT: ${SNMP_CONTACT:-admin@example.com}
+      SNMP_SYSNAME: ${SNMP_SYSNAME:-snmp-agent}
+      # Fixed engineID so the SNMPv3 user survives restarts (see .env).
+      SNMP_V3_ENGINE_ID: ${SNMP_V3_ENGINE_ID:-snmp-agent}
+      # Optional SNMPv2c read-only community. Empty = v3-only. INSECURE if set.
+      SNMP_COMMUNITY: ${SNMP_COMMUNITY:-}
+      TZ: ${TZ:-UTC}
+    # No volume needed: the agent is stateless. The SNMPv3 user is defined in
+    # the (regenerated) config and the engineID is pinned, so identity is fully
+    # deterministic across restarts and recreates.
+    # Host publishing is optional: Observium polls over the shared network.
+    # Defaults to loopback so the agent is not exposed on the LAN.
+    ports:
+      - "${SNMP_BIND_ADDRESS:-127.0.0.1}:${SNMP_PORT:-161}:161/udp"
+    # Least privilege: drop every capability, then add back only what snmpd
+    # needs to bind UDP/161 and drop to the unprivileged snmp_ro user. The
+    # daemon serves all requests as snmp_ro, never as root.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE   # bind the privileged port
+      - SETUID             # drop to the snmp_ro user
+      - SETGID             # drop to the snmp_ro group
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - observium
+
+networks:
+  # Reuse the network created by the main Observium stack (docker-compose.yml).
+  # Run the main stack first so this network exists.
+  observium:
+    external: true
+    name: observium_observium
