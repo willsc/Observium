@@ -1,0 +1,70 @@
+services:
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    command: ["--max-allowed-packet=64M"]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:?set DB_ROOT_PASS in .env}
+      MARIADB_DATABASE: ${DB_NAME:-observium}
+      MARIADB_USER: ${DB_USER:-observium}
+      MARIADB_PASSWORD: ${DB_PASS:?set DB_PASS in .env}
+      MARIADB_AUTO_UPGRADE: "1"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./docker/mariadb/observium.cnf:/etc/mysql/conf.d/observium.cnf:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    networks:
+      - observium
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        OBSERVIUM_URL: ${OBSERVIUM_URL:-http://www.observium.org/observium-community-latest.tar.gz}
+    image: observium-community:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: ${DB_NAME:-observium}
+      DB_USER: ${DB_USER:-observium}
+      DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      BASE_URL: ${BASE_URL:-http://localhost:8668/}
+      SNMP_COMMUNITY: ${SNMP_COMMUNITY:-public}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASS: ${ADMIN_PASS:-}
+      TZ: ${TZ:-UTC}
+    ports:
+      # Bind on all interfaces by default. Set BIND_ADDRESS=127.0.0.1 in .env
+      # to expose only on loopback (e.g. when fronted by a reverse proxy).
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-8668}:80"
+    volumes:
+      - rrd_data:/opt/observium/rrd
+      - app_logs:/opt/observium/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - observium
+
+volumes:
+  db_data:
+  rrd_data:
+  app_logs:
+
+networks:
+  observium:
+    driver: bridge

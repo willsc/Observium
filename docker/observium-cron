@@ -1,0 +1,17 @@
+# Observium cron schedule (runs inside the app container under cron -f).
+# Observium uses a fixed 5-minute polling interval.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Discover all devices fully every 6 hours.
+33  */6  * * *  root  /opt/observium/observium-wrapper discovery >> /opt/observium/logs/discovery.log 2>&1
+
+# Discover newly added devices every 5 minutes.
+*/5 *    * * *  root  /opt/observium/observium-wrapper discovery --host new >> /opt/observium/logs/discovery.log 2>&1
+
+# Poll all devices every 5 minutes.
+*/5 *    * * *  root  /opt/observium/observium-wrapper poller >> /opt/observium/logs/poller.log 2>&1
+
+# Housekeeping: prune syslog, eventlog, alertlog and old data.
+13  5    * * *  root  /opt/observium/housekeeping.php -ysel >> /opt/observium/logs/housekeeping.log 2>&1
+47  4    * * *  root  /opt/observium/housekeeping.php -yrptb >> /opt/observium/logs/housekeeping.log 2>&1
